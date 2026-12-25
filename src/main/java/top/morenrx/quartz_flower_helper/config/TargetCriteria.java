@@ -10,8 +10,8 @@ public class TargetCriteria {
     private final Set<ResourceLocation> selectedProvideEffects = new HashSet<>();
     private final Set<ResourceLocation> selectedImmuneEffects = new HashSet<>();
 
-    private double minAttrPercent = 0;
-    private double maxAttrPercent = 0;
+    private double minAttrPercent = 1.0;
+    private double maxAttrPercent = 16.0;
 
     public Set<ResourceLocation> getSelectedAttributes() {
         return selectedAttributes;

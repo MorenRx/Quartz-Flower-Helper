@@ -29,17 +29,25 @@ public class FilterableEffectList extends AbstractFilterableList {
     public FilterableEffectList(Minecraft mc, int width, int height, int top, int bottom, int itemHeight, boolean isImmuneList) {
         super(mc, width, height, top, bottom, itemHeight);
         this.isImmuneList = isImmuneList;
+        reloadPool();
+    }
 
-        // Load mob effects
-        if (ArtificialFlower.Helper.allEffectPool != null && !ArtificialFlower.Helper.allEffectPool.isEmpty()) {
-            for (MobEffect effect : ArtificialFlower.Helper.allEffectPool) {
-                ResourceLocation id = ForgeRegistries.MOB_EFFECTS.getKey(effect);
-                if (id != null) allEffects.add(id);
-            }
-        } else {
-            for (MobEffect effect : ForgeRegistries.MOB_EFFECTS.getValues()) {
-                ResourceLocation id = ForgeRegistries.MOB_EFFECTS.getKey(effect);
-                if (id != null) allEffects.add(id);
+    private static boolean isClientCreative() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.player != null && mc.player.isCreative();
+    }
+
+    public static boolean isEntryBlocked(ResourceLocation id) {
+        if (AutoRollManager.isServerClearedEffect(id)) return true;
+        return AutoRollManager.isEffectDisabled(id) && !isClientCreative();
+    }
+
+    public void reloadPool() {
+        allEffects.clear();
+        for (MobEffect effect : ForgeRegistries.MOB_EFFECTS.getValues()) {
+            ResourceLocation id = ForgeRegistries.MOB_EFFECTS.getKey(effect);
+            if (id != null) {
+                allEffects.add(id);
             }
         }
         allEffects.sort(Comparator.comparing(ResourceLocation::toString));
@@ -48,6 +56,32 @@ public class FilterableEffectList extends AbstractFilterableList {
 
     public List<ResourceLocation> getAllEffects() {
         return allEffects;
+    }
+
+    public int getSelectedCount() {
+        Set<ResourceLocation> selected = getTargetSet();
+        int count = 0;
+        for (ResourceLocation id : allEffects) {
+            if (!isEntryBlocked(id) && selected.contains(id)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static Map<String, Integer> collectAvailableModCounts() {
+        Map<String, Integer> counts = new TreeMap<>();
+        for (MobEffect effect : ForgeRegistries.MOB_EFFECTS.getValues()) {
+            ResourceLocation id = ForgeRegistries.MOB_EFFECTS.getKey(effect);
+            if (id != null) {
+                counts.merge(id.getNamespace(), 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    public static Set<String> collectAvailableMods() {
+        return collectAvailableModCounts().keySet();
     }
 
     public Set<ResourceLocation> getTargetSet() {
@@ -63,7 +97,9 @@ public class FilterableEffectList extends AbstractFilterableList {
     }
 
     public void setTypeFilter(int typeFilter) {
-        this.typeFilter = typeFilter;
+        this.typeFilter = Math.max(0, Math.min(2, typeFilter));
+        resetInertia();
+        setScrollAmount(0.0);
         rebuildEntries();
     }
 
@@ -74,7 +110,8 @@ public class FilterableEffectList extends AbstractFilterableList {
     @Override
     public void clearSelection() {
         getTargetSet().clear();
-        AutoRollConfig.save();
+        AutoRollConfig.requestSave();
+        this.setScrollAmount(0.0);
         rebuildEntries();
     }
 
@@ -129,8 +166,9 @@ public class FilterableEffectList extends AbstractFilterableList {
         Map<String, List<ResourceLocation>> byMod = new TreeMap<>();
 
         for (ResourceLocation id : filtered) {
-            boolean isFav = favs.contains(id.toString());
-            boolean isSel = selected.contains(id);
+            boolean blocked = isEntryBlocked(id);
+            boolean isFav = !blocked && favs.contains(id.toString());
+            boolean isSel = !blocked && selected.contains(id);
             if (isFav || isSel) {
                 pinned.add(id);
             } else {
@@ -157,7 +195,7 @@ public class FilterableEffectList extends AbstractFilterableList {
         });
 
         if (!pinned.isEmpty()) {
-            this.addEntry(new SeparatorEntry(Component.translatable("quartz_flower_helper.list.pinned")));
+            this.addEntry(new SeparatorEntry(Component.translatable("quartz_flower_helper.list.pinned"), true));
             for (ResourceLocation id : pinned) {
                 MobEffect effect = ForgeRegistries.MOB_EFFECTS.getValue(id);
                 if (effect == null) continue;
@@ -188,7 +226,7 @@ public class FilterableEffectList extends AbstractFilterableList {
             }
         }
 
-        this.setScrollAmount(0);
+        this.setScrollAmount(Math.max(0.0, Math.min(this.getScrollAmount(), this.getMaxScroll())));
     }
 
     public static String getEffectDescription(MobEffect effect) {
@@ -215,6 +253,17 @@ public class FilterableEffectList extends AbstractFilterableList {
             tooltip.add(Component.translatable(effItem.effect.isBeneficial() ? "quartz_flower_helper.tooltip.effect_beneficial_tag" : "quartz_flower_helper.tooltip.effect_harmful_tag")
                     .withStyle(tagColor)
                     .append(effItem.displayName.copy().withStyle(nameColor)));
+
+            if (effItem.serverCleared) {
+                tooltip.add(Component.translatable("quartz_flower_helper.tooltip.effect_disabled_cleared").withStyle(ChatFormatting.RED));
+            } else if (effItem.disabled) {
+                tooltip.add(Component.translatable("quartz_flower_helper.tooltip.effect_disabled").withStyle(ChatFormatting.RED));
+            } else if (!isImmuneList
+                    && ArtificialFlower.Helper.potionEffectPool != null
+                    && !ArtificialFlower.Helper.potionEffectPool.isEmpty()
+                    && !ArtificialFlower.Helper.potionEffectPool.contains(effItem.effect)) {
+                tooltip.add(Component.translatable("quartz_flower_helper.tooltip.effect_rare_pool").withStyle(ChatFormatting.GOLD));
+            }
 
             // Line 2: 描述 (颜色为药水id的文字颜色即 GRAY)
             boolean hasDesc = !effItem.descriptionKey.isEmpty();
@@ -274,36 +323,56 @@ public class FilterableEffectList extends AbstractFilterableList {
         public final MobEffect effect;
         public final String descriptionKey;
         public final Component displayName;
+        public final Component listDisplayName;
+        public final boolean disabled;
+        public final boolean serverCleared;
 
         public ItemEntry(ResourceLocation effectId, MobEffect effect, String descriptionKey) {
             this.effectId = effectId;
             this.effect = effect;
             this.descriptionKey = descriptionKey;
+            this.serverCleared = AutoRollManager.isServerClearedEffect(effectId);
+            this.disabled = AutoRollManager.isEffectDisabled(effectId);
             this.displayName = Component.translatable(effect.getDescriptionId());
+            this.listDisplayName = (disabled || serverCleared)
+                    ? this.displayName.copy().append(Component.translatable("quartz_flower_helper.list.disabled_suffix").withStyle(ChatFormatting.RED))
+                    : this.displayName;
+        }
+
+        @Override
+        public boolean isSelectionBlocked() {
+            return serverCleared || (disabled && !isClientCreative());
         }
 
         @Override
         public Component getDisplayName() {
-            return displayName;
+            return listDisplayName;
         }
 
         @Override
         public boolean isSelected() {
-            return getTargetSet().contains(effectId);
+            return !isSelectionBlocked() && getTargetSet().contains(effectId);
         }
 
         @Override
         public boolean isFavorite() {
-            return getFavoriteSet().contains(effectId.toString());
+            return !isSelectionBlocked() && getFavoriteSet().contains(effectId.toString());
         }
 
         @Override
         public int getTextColor() {
+            if (isSelectionBlocked()) {
+                return 0xFF705050;
+            }
+            if (disabled) {
+                return isSelected() ? 0xFFE5A040 : 0xFF8A5A5A;
+            }
             return isSelected() ? 0xFFFFD700 : (effect.isBeneficial() ? 0xFF88FF88 : 0xFFFF8888);
         }
 
         @Override
         public void onToggleFavorite() {
+            if (isSelectionBlocked()) return;
             String idStr = effectId.toString();
             Set<String> favs = getFavoriteSet();
             if (favs.contains(idStr)) {
@@ -311,18 +380,19 @@ public class FilterableEffectList extends AbstractFilterableList {
             } else {
                 favs.add(idStr);
             }
-            AutoRollConfig.save();
+            AutoRollConfig.requestSave();
         }
 
         @Override
         public void onToggleSelection() {
+            if (isSelectionBlocked()) return;
             Set<ResourceLocation> selected = getTargetSet();
             if (selected.contains(effectId)) {
                 selected.remove(effectId);
             } else {
                 selected.add(effectId);
             }
-            AutoRollConfig.save();
+            AutoRollConfig.requestSave();
         }
     }
 }

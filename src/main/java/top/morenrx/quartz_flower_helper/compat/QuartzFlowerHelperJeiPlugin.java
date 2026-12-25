@@ -26,7 +26,7 @@ public class QuartzFlowerHelperJeiPlugin implements IModPlugin {
 
     @Override
     public void registerGuiHandlers(IGuiHandlerRegistration registration) {
-        registration.addGuiContainerHandler(ArtificialFlowerScreen.class, new IGuiContainerHandler<ArtificialFlowerScreen>() {
+        registration.addGuiContainerHandler(ArtificialFlowerScreen.class, new IGuiContainerHandler<>() {
             @Override
             public @NotNull List<Rect2i> getGuiExtraAreas(@NotNull ArtificialFlowerScreen screen) {
                 if (screen instanceof ArtificialFlowerScreenExtension ext) {

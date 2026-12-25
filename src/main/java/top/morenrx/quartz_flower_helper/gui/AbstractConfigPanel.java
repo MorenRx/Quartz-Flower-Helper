@@ -6,13 +6,15 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.network.chat.Component;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import org.jetbrains.annotations.NotNull;
 import org.lwjgl.glfw.GLFW;
 import top.morenrx.quartz_flower_helper.config.AutoRollConfig;
 
+import java.util.Map;
 import java.util.Set;
 
 public abstract class AbstractConfigPanel {
@@ -34,6 +36,7 @@ public abstract class AbstractConfigPanel {
 
     protected EditBox searchBox;
     protected FlatButton clearBtn;
+    private int lastClearBtnCount = -1;
 
     public AbstractConfigPanel(ArtificialFlowerScreen parent) {
         this.parent = parent;
@@ -41,7 +44,18 @@ public abstract class AbstractConfigPanel {
         this.font = minecraft.font;
     }
 
-    public void init(int screenWidth, int screenHeight, Set<String> detectedMods) {
+    public static void playButtonClickSound() {
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
+    protected static void focusAndSelectAll(EditBox box) {
+        if (box == null) return;
+        box.setFocused(true);
+        box.moveCursorToEnd();
+        box.setHighlightPos(0);
+    }
+
+    public void init(int screenWidth, int screenHeight) {
         this.x = (screenWidth - width) / 2;
         this.y = (screenHeight - height) / 2;
 
@@ -50,37 +64,67 @@ public abstract class AbstractConfigPanel {
         int clearTextW = font.width(Component.translatable("quartz_flower_helper.btn.clear_selected"));
         int clearBtnW = Math.max(57, clearTextW + 8);
         int clearBtnX = x + width - 6 - clearBtnW;
-        clearBtn = new FlatButton(clearBtnX, y + 40, clearBtnW, 15, Component.translatable("quartz_flower_helper.btn.clear_selected"), b -> onClearSelected());
+        clearBtn = new FlatButton(clearBtnX, y + 40, clearBtnW, 15, Component.translatable("quartz_flower_helper.btn.clear_selected"), b -> {
+            onClearSelected();
+            updateClearButtonState();
+        });
 
         int searchBoxW = (clearBtnX - 4) - (x + 7);
         searchBox = new EditBox(font, x + 7, y + 41, searchBoxW, 13, Component.translatable("quartz_flower_helper.search.hint"));
         searchBox.setHint(Component.translatable("quartz_flower_helper.search.hint"));
         searchBox.setResponder(this::onSearchChanged);
 
+        initCustomWidgets();
+        rebuildModFilterList(collectDetectedModCounts());
+        updateModButtonLabel();
+        updateClearButtonState();
+    }
+
+    protected void rebuildModFilterList(Map<String, Integer> detectedModCounts) {
+        int dropdownTop = y + 38;
+        int dropdownBottom = getDropdownBottom();
         modFilterList = new ModFilterList(
                 minecraft,
                 width - 12,
-                135,
-                y + 38,
-                getDropdownBottom(),
+                Math.max(20, dropdownBottom - dropdownTop),
+                dropdownTop,
+                dropdownBottom,
                 13,
-                detectedMods,
+                detectedModCounts,
                 AutoRollConfig.getInstance().selectedMods,
                 () -> {
-                    AutoRollConfig.save();
+                    AutoRollConfig.requestSave();
                     onModFilterChanged(AutoRollConfig.getInstance().selectedMods);
                     updateModButtonLabel();
                 }
         );
         modFilterList.setLeftPos(x + 6);
+    }
 
-        initCustomWidgets();
-        updateModButtonLabel();
+    protected void updateClearButtonState() {
+        if (clearBtn == null) return;
+        int count = Math.max(0, getSelectedCount());
+        lastClearBtnCount = count;
+        Component label = count > 0
+                ? Component.translatable("quartz_flower_helper.btn.clear_selected_count", count)
+                : Component.translatable("quartz_flower_helper.btn.clear_selected");
+        clearBtn.active = count > 0;
+        clearBtn.setMessage(label);
+        int clearBtnW = Math.max(57, font.width(label) + 8);
+        int clearBtnX = x + width - 6 - clearBtnW;
+        clearBtn.setX(clearBtnX);
+        clearBtn.setWidth(clearBtnW);
+        if (searchBox != null) {
+            int searchBoxW = Math.max(60, (clearBtnX - 4) - (x + 7));
+            searchBox.setWidth(searchBoxW);
+        }
     }
 
     protected abstract void initCustomWidgets();
     protected abstract Component getTitle();
     protected abstract int getDropdownBottom();
+    protected abstract Map<String, Integer> collectDetectedModCounts();
+    protected abstract int getSelectedCount();
     protected abstract void renderBody(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks);
     protected abstract void renderTooltips(GuiGraphics graphics, int mouseX, int mouseY);
     protected abstract void onSearchChanged(String query);
@@ -88,6 +132,20 @@ public abstract class AbstractConfigPanel {
     protected abstract void onClearSelected();
     protected abstract boolean isCustomBoxFocused();
     protected abstract void clearCustomFocus();
+
+    protected void onConfirmFocusedBox() {
+        clearFocus();
+    }
+
+    protected boolean handleTabKey(boolean reverse) {
+        if (searchBox.isFocused()) {
+            clearFocus();
+        } else {
+            clearCustomFocus();
+            focusAndSelectAll(searchBox);
+        }
+        return true;
+    }
 
     protected boolean customMouseClicked(double mouseX, double mouseY, int button) {
         return false;
@@ -122,11 +180,14 @@ public abstract class AbstractConfigPanel {
         this.isModDropdownOpen = false;
         searchBox.setValue("");
         clearFocus();
+        rebuildModFilterList(collectDetectedModCounts());
         updateModButtonLabel();
+        updateClearButtonState();
         resetListInertia();
     }
 
     public void close() {
+        if (!this.visible) return;
         this.visible = false;
         this.isModDropdownOpen = false;
         clearFocus();
@@ -160,6 +221,16 @@ public abstract class AbstractConfigPanel {
         return height;
     }
 
+    public void restoreSearchText(String text) {
+        if (searchBox != null && text != null) {
+            searchBox.setValue(text);
+        }
+    }
+
+    public String getSearchText() {
+        return searchBox != null ? searchBox.getValue() : "";
+    }
+
     public void clearFocus() {
         searchBox.setFocused(false);
         clearCustomFocus();
@@ -171,6 +242,11 @@ public abstract class AbstractConfigPanel {
 
     protected void toggleModDropdown() {
         this.isModDropdownOpen = !this.isModDropdownOpen;
+        if (this.isModDropdownOpen) {
+            rebuildModFilterList(collectDetectedModCounts());
+        } else if (modFilterList != null) {
+            modFilterList.resetInertia();
+        }
         updateModButtonLabel();
     }
 
@@ -217,6 +293,11 @@ public abstract class AbstractConfigPanel {
         // Subclass specific widgets (e.g. lists, mode toggles, type buttons, range boxes)
         renderBody(graphics, mouseX, mouseY, partialTicks);
 
+        // Keep dynamic clear-button count & active state in sync
+        if (getSelectedCount() != lastClearBtnCount) {
+            updateClearButtonState();
+        }
+
         // Search bar & Clear button
         searchBox.render(graphics, mouseX, mouseY, partialTicks);
         if (!searchBox.getValue().isEmpty()) {
@@ -231,8 +312,20 @@ public abstract class AbstractConfigPanel {
         }
         clearBtn.render(graphics, mouseX, mouseY, partialTicks);
 
-        // Footer hint
-        graphics.drawString(font, Component.translatable("quartz_flower_helper.gui.hint_footer").getString(), x + 6, y + 218, 0xFF888888, false);
+        // Footer hint (auto-scaled defensively for wide locales)
+        String footerHint = Component.translatable("quartz_flower_helper.gui.hint_footer").getString();
+        int maxHintW = width - 12;
+        int hintW = font.width(footerHint);
+        if (hintW > maxHintW && maxHintW > 0) {
+            float hintScale = (float) maxHintW / (float) hintW;
+            graphics.pose().pushPose();
+            graphics.pose().translate(x + 6, y + 218 + (8.0F * (1.0F - hintScale)) / 2.0F, 0.0F);
+            graphics.pose().scale(hintScale, hintScale, 1.0F);
+            graphics.drawString(font, footerHint, 0, 0, 0xFF888888, false);
+            graphics.pose().popPose();
+        } else {
+            graphics.drawString(font, footerHint, x + 6, y + 218, 0xFF888888, false);
+        }
 
         // Dropdown on top
         if (isModDropdownOpen) {
@@ -279,6 +372,7 @@ public abstract class AbstractConfigPanel {
                 isModDropdownOpen = false;
                 modFilterList.resetInertia();
                 updateModButtonLabel();
+                playButtonClickSound();
                 return;
             }
             if (modFilterList.isMouseOver(mouseX, mouseY)) {
@@ -302,7 +396,7 @@ public abstract class AbstractConfigPanel {
             if (mouseX >= iconBoxL && mouseX <= iconBoxR && mouseY >= searchBox.getY() && mouseY <= searchBox.getY() + searchBox.getHeight()) {
                 searchBox.setValue("");
                 searchBox.setFocused(true);
-                minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                playButtonClickSound();
                 clearCustomFocus();
                 return;
             }
@@ -352,6 +446,7 @@ public abstract class AbstractConfigPanel {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (isModDropdownOpen) {
                 isModDropdownOpen = false;
+                modFilterList.resetInertia();
                 updateModButtonLabel();
                 return true;
             }
@@ -361,6 +456,31 @@ public abstract class AbstractConfigPanel {
             }
             close();
             return true;
+        }
+
+        if (Screen.hasControlDown() && keyCode == GLFW.GLFW_KEY_F) {
+            if (isModDropdownOpen) {
+                isModDropdownOpen = false;
+                modFilterList.resetInertia();
+                updateModButtonLabel();
+            }
+            clearCustomFocus();
+            focusAndSelectAll(searchBox);
+            return true;
+        }
+
+        if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) && isAnyBoxFocused()) {
+            onConfirmFocusedBox();
+            return true;
+        }
+
+        if (keyCode == GLFW.GLFW_KEY_TAB) {
+            if (isModDropdownOpen) {
+                isModDropdownOpen = false;
+                modFilterList.resetInertia();
+                updateModButtonLabel();
+            }
+            return handleTabKey(Screen.hasShiftDown());
         }
 
         if (searchBox.isFocused() && searchBox.keyPressed(keyCode, scanCode, modifiers)) {

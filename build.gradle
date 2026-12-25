@@ -8,9 +8,6 @@ dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 
-    // 拼音搜索
-    implementation modrinth("justenoughcharacters:4.6.11")
-
     // 神秘遗物拓展
     // implementation modrinth("enigmatic-addons:1.2.6")
     implementation fg.deobf("curse.maven:enigmatic-addons-1030121:9222639")
@@ -36,9 +33,12 @@ dependencies {
     runtimeOnly modrinth("mouse-tweaks:1.20.1-2.25.1-forge")
     compileOnly modrinth("justenoughcharacters:4.6.11")
     runtimeOnly modrinth("justenoughcharacters:4.6.11")
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.1'
 }
 
 repositories {
+    mavenCentral()
     maven {
         name = "LocalRepo"
         url = layout.projectDirectory.dir(".local_repo")
@@ -141,5 +141,9 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
 }
 

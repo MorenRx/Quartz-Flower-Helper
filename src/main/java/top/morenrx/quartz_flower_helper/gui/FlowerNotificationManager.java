@@ -118,7 +118,8 @@ public class FlowerNotificationManager {
             graphics.pose().translate(textX, textY, 0.0F);
             graphics.pose().scale(scale, scale, 1.0f);
 
-            int textColor = (alphaInt << 24) | 0xFFFFFF;
+            int baseRgb = item.type != null ? (item.type.textColor & 0x00FFFFFF) : 0xFFFFFF;
+            int textColor = (alphaInt << 24) | baseRgb;
             graphics.drawString(font, item.message, 0, 0, textColor, false);
 
             graphics.pose().popPose();

@@ -5,6 +5,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import top.morenrx.quartz_flower_helper.config.AutoRollConfig;
 
+import java.util.Map;
 import java.util.Set;
 
 public class EffectConfigPanel extends AbstractConfigPanel {
@@ -88,10 +89,41 @@ public class EffectConfigPanel extends AbstractConfigPanel {
     }
 
     @Override
+    protected Map<String, Integer> collectDetectedModCounts() {
+        return FilterableEffectList.collectAvailableModCounts();
+    }
+
+    @Override
+    protected int getSelectedCount() {
+        FilterableEffectList activeList = (activeEffectTab == 0) ? provideEffectList : immuneEffectList;
+        return activeList != null ? activeList.getSelectedCount() : 0;
+    }
+
+    @Override
     public void open() {
         super.open();
-        if (provideEffectList != null) provideEffectList.rebuildEntries();
-        if (immuneEffectList != null) immuneEffectList.rebuildEntries();
+        Set<String> savedMods = AutoRollConfig.getInstance().selectedMods;
+        if (provideEffectList != null) {
+            provideEffectList.reloadPool();
+            provideEffectList.setModFilter(savedMods);
+            provideEffectList.setFilter("");
+        }
+        if (immuneEffectList != null) {
+            immuneEffectList.reloadPool();
+            immuneEffectList.setModFilter(savedMods);
+            immuneEffectList.setFilter("");
+        }
+        updateClearButtonState();
+    }
+
+    public int getActiveEffectTab() {
+        return activeEffectTab;
+    }
+
+    public void restoreActiveEffectTab(int tab) {
+        if (tab == 0 || tab == 1) {
+            setEffectTab(tab);
+        }
     }
 
     private void setEffectTab(int tab) {
@@ -100,14 +132,14 @@ public class EffectConfigPanel extends AbstractConfigPanel {
         updateEffectTabStyles();
         updateTypeButtonStyles();
         searchBox.setValue("");
-        if (provideEffectList != null) provideEffectList.resetInertia();
-        if (immuneEffectList != null) immuneEffectList.resetInertia();
-        if (activeEffectTab == 0) {
-            provideEffectList.rebuildEntries();
-        } else {
-            immuneEffectList.rebuildEntries();
+        if (provideEffectList != null) {
+            provideEffectList.setFilter("");
+        }
+        if (immuneEffectList != null) {
+            immuneEffectList.setFilter("");
         }
         clearFocus();
+        updateClearButtonState();
     }
 
     private void toggleEffectTypeFilter(int targetType) {
@@ -124,7 +156,7 @@ public class EffectConfigPanel extends AbstractConfigPanel {
             immuneEffectList.setTypeFilter(newType);
             AutoRollConfig.getInstance().immuneEffectFilterType = newType;
         }
-        AutoRollConfig.save();
+        AutoRollConfig.requestSave();
         updateTypeButtonStyles();
     }
 

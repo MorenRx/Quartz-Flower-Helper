@@ -1,10 +1,12 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
+clientSideOnly = true
 
 [[mods]]
 modId = "${mod_id}"
 logoFile = "logo.png"
+displayTest = "IGNORE_ALL_VERSION"
 version = "${mod_version}"
 displayName = "${mod_name}"
 authors = "${mod_authors}"

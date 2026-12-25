@@ -1,6 +1,5 @@
 package top.morenrx.quartz_flower_helper.gui;
 
-import auviotre.enigmatic.addon.contents.items.ArtificialFlower;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -19,17 +18,25 @@ public class FilterableAttributeList extends AbstractFilterableList {
 
     public FilterableAttributeList(Minecraft mc, int width, int height, int top, int bottom, int itemHeight) {
         super(mc, width, height, top, bottom, itemHeight);
+        reloadPool();
+    }
 
-        // Load attributes
-        if (ArtificialFlower.Helper.attributePool != null && !ArtificialFlower.Helper.attributePool.isEmpty()) {
-            for (Attribute attr : ArtificialFlower.Helper.attributePool) {
-                ResourceLocation id = ForgeRegistries.ATTRIBUTES.getKey(attr);
-                if (id != null) allAttributes.add(id);
-            }
-        } else {
-            for (Attribute attr : ForgeRegistries.ATTRIBUTES.getValues()) {
-                ResourceLocation id = ForgeRegistries.ATTRIBUTES.getKey(attr);
-                if (id != null) allAttributes.add(id);
+    private static boolean isClientCreative() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.player != null && mc.player.isCreative();
+    }
+
+    public static boolean isEntryBlocked(ResourceLocation id) {
+        if (AutoRollManager.isServerClearedAttribute(id)) return true;
+        return AutoRollManager.isAttributeDisabled(id) && !isClientCreative();
+    }
+
+    public void reloadPool() {
+        allAttributes.clear();
+        for (Attribute attr : ForgeRegistries.ATTRIBUTES.getValues()) {
+            ResourceLocation id = ForgeRegistries.ATTRIBUTES.getKey(attr);
+            if (id != null) {
+                allAttributes.add(id);
             }
         }
         allAttributes.sort(Comparator.comparing(ResourceLocation::toString));
@@ -40,10 +47,37 @@ public class FilterableAttributeList extends AbstractFilterableList {
         return allAttributes;
     }
 
+    public int getSelectedCount() {
+        Set<ResourceLocation> selected = AutoRollManager.INSTANCE.getCriteria().getSelectedAttributes();
+        int count = 0;
+        for (ResourceLocation id : allAttributes) {
+            if (!isEntryBlocked(id) && selected.contains(id)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static Map<String, Integer> collectAvailableModCounts() {
+        Map<String, Integer> counts = new TreeMap<>();
+        for (Attribute attr : ForgeRegistries.ATTRIBUTES.getValues()) {
+            ResourceLocation id = ForgeRegistries.ATTRIBUTES.getKey(attr);
+            if (id != null) {
+                counts.merge(id.getNamespace(), 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    public static Set<String> collectAvailableMods() {
+        return collectAvailableModCounts().keySet();
+    }
+
     @Override
     public void clearSelection() {
         AutoRollManager.INSTANCE.getCriteria().getSelectedAttributes().clear();
-        AutoRollConfig.save();
+        AutoRollConfig.requestSave();
+        this.setScrollAmount(0.0);
         rebuildEntries();
     }
 
@@ -81,8 +115,9 @@ public class FilterableAttributeList extends AbstractFilterableList {
         Map<String, List<ResourceLocation>> byMod = new TreeMap<>();
 
         for (ResourceLocation id : filtered) {
-            boolean isFav = favs.contains(id.toString());
-            boolean isSel = selected.contains(id);
+            boolean blocked = isEntryBlocked(id);
+            boolean isFav = !blocked && favs.contains(id.toString());
+            boolean isSel = !blocked && selected.contains(id);
             if (isFav || isSel) {
                 pinned.add(id);
             } else {
@@ -109,7 +144,7 @@ public class FilterableAttributeList extends AbstractFilterableList {
         });
 
         if (!pinned.isEmpty()) {
-            this.addEntry(new SeparatorEntry(Component.translatable("quartz_flower_helper.list.pinned")));
+            this.addEntry(new SeparatorEntry(Component.translatable("quartz_flower_helper.list.pinned"), true));
             for (ResourceLocation id : pinned) {
                 Attribute attr = ForgeRegistries.ATTRIBUTES.getValue(id);
                 this.addEntry(new ItemEntry(id, attr));
@@ -138,7 +173,7 @@ public class FilterableAttributeList extends AbstractFilterableList {
             }
         }
 
-        this.setScrollAmount(0);
+        this.setScrollAmount(Math.max(0.0, Math.min(this.getScrollAmount(), this.getMaxScroll())));
     }
 
     @Override
@@ -151,7 +186,13 @@ public class FilterableAttributeList extends AbstractFilterableList {
                     .orElse(attrItem.attributeId.getNamespace());
 
             // 第一行: 属性名
-            tooltip.add(attrItem.displayName.copy().withStyle(ChatFormatting.WHITE));
+            tooltip.add(attrItem.displayName.copy().withStyle(attrItem.disabled ? ChatFormatting.GRAY : ChatFormatting.WHITE));
+
+            if (attrItem.serverCleared) {
+                tooltip.add(Component.translatable("quartz_flower_helper.tooltip.attr_disabled_cleared").withStyle(ChatFormatting.RED));
+            } else if (attrItem.disabled) {
+                tooltip.add(Component.translatable("quartz_flower_helper.tooltip.attr_disabled").withStyle(ChatFormatting.RED));
+            }
 
             // 第二行: ID (DARK_GRAY)
             tooltip.add(Component.literal(attrItem.attributeId.toString()).withStyle(ChatFormatting.DARK_GRAY));
@@ -167,57 +208,78 @@ public class FilterableAttributeList extends AbstractFilterableList {
         public final ResourceLocation attributeId;
         public final Attribute attribute;
         public final Component displayName;
+        public final Component listDisplayName;
+        public final boolean disabled;
+        public final boolean serverCleared;
 
         public ItemEntry(ResourceLocation attributeId, Attribute attribute) {
             this.attributeId = attributeId;
             this.attribute = attribute;
+            this.serverCleared = AutoRollManager.isServerClearedAttribute(attributeId);
+            this.disabled = AutoRollManager.isAttributeDisabled(attributeId);
             if (attribute != null) {
                 this.displayName = Component.translatable(attribute.getDescriptionId());
             } else {
                 this.displayName = Component.literal(attributeId.getPath());
             }
+            this.listDisplayName = (disabled || serverCleared)
+                    ? this.displayName.copy().append(Component.translatable("quartz_flower_helper.list.disabled_suffix").withStyle(ChatFormatting.RED))
+                    : this.displayName;
+        }
+
+        @Override
+        public boolean isSelectionBlocked() {
+            return serverCleared || (disabled && !isClientCreative());
         }
 
         @Override
         public Component getDisplayName() {
-            return displayName;
+            return listDisplayName;
         }
 
         @Override
         public boolean isSelected() {
-            return AutoRollManager.INSTANCE.getCriteria().getSelectedAttributes().contains(attributeId);
+            return !isSelectionBlocked() && AutoRollManager.INSTANCE.getCriteria().getSelectedAttributes().contains(attributeId);
         }
 
         @Override
         public boolean isFavorite() {
-            return AutoRollConfig.getInstance().favoriteAttributes.contains(attributeId.toString());
+            return !isSelectionBlocked() && AutoRollConfig.getInstance().favoriteAttributes.contains(attributeId.toString());
         }
 
         @Override
         public int getTextColor() {
+            if (isSelectionBlocked()) {
+                return 0xFF705050;
+            }
+            if (disabled) {
+                return isSelected() ? 0xFFE5A040 : 0xFF8A5A5A;
+            }
             return isSelected() ? 0xFFFFD700 : 0xFFAAAAAA;
         }
 
         @Override
         public void onToggleFavorite() {
+            if (isSelectionBlocked()) return;
             String idStr = attributeId.toString();
             if (AutoRollConfig.getInstance().favoriteAttributes.contains(idStr)) {
                 AutoRollConfig.getInstance().favoriteAttributes.remove(idStr);
             } else {
                 AutoRollConfig.getInstance().favoriteAttributes.add(idStr);
             }
-            AutoRollConfig.save();
+            AutoRollConfig.requestSave();
         }
 
         @Override
         public void onToggleSelection() {
+            if (isSelectionBlocked()) return;
             Set<ResourceLocation> selected = AutoRollManager.INSTANCE.getCriteria().getSelectedAttributes();
             if (selected.contains(attributeId)) {
                 selected.remove(attributeId);
             } else {
                 selected.add(attributeId);
             }
-            AutoRollConfig.save();
+            AutoRollConfig.requestSave();
         }
     }
 }
